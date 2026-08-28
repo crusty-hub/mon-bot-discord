@@ -20,6 +20,7 @@ const {
 
 const path = require('path');
 const fs = require('fs');
+const express = require('express');
 
 // =====================
 // CONFIGURATION DU SERVEUR
@@ -487,7 +488,6 @@ client.on('interactionCreate', async interaction => {
 
             await interaction.reply({ content: '✅ Vérification réussie ! Tu as désormais accès au serveur.', ephemeral: true });
 
-            // 1. Ping d'une seconde dans le salon 💌-rôles
             const rolesChannel = guild.channels.cache.find(c => {
                 if (!c.isTextBased() || !c.name) return false;
                 const name = c.name.toLowerCase();
@@ -499,13 +499,12 @@ client.on('interactionCreate', async interaction => {
                     const pingMsg = await rolesChannel.send(`${member}`);
                     setTimeout(() => {
                         pingMsg.delete().catch(() => {});
-                    }, 1000); // Supprime le ping après 1 seconde
+                    }, 1000);
                 } catch (err) {
                     console.error('❌ Erreur ping salon rôles :', err);
                 }
             }
 
-            // 2. Message de bienvenue dans le salon général/chat
             const chatChannel = guild.channels.cache.find(c => {
                 if (!c.isTextBased() || !c.name) return false;
                 const name = c.name.toLowerCase();
@@ -530,13 +529,28 @@ client.on('interactionCreate', async interaction => {
                 client.giveawayParticipants.set(interaction.message.id, participants);
             }
 
+            let responseText = "";
             if (participants.has(member.id)) {
                 participants.delete(member.id);
-                return interaction.reply({ content: '❌ Tu t\'es retiré du giveaway.', ephemeral: true });
+                responseText = '❌ Tu t\'es retiré du giveaway.';
             } else {
                 participants.add(member.id);
-                return interaction.reply({ content: '🎉 Tu participes au giveaway ! Bonne chance 🍀', ephemeral: true });
+                responseText = '🎉 Tu participes au giveaway ! Bonne chance 🍀';
             }
+
+            // Mise à jour de l'Embed du giveaway avec le nouveau nombre de participants
+            const oldEmbed = interaction.message.embeds[0];
+            if (oldEmbed) {
+                const updatedDescription = oldEmbed.description.replace(
+                    /👥 \*\*Participants :\*\* \d+/g,
+                    `👥 **Participants :** ${participants.size}`
+                );
+
+                const updatedEmbed = EmbedBuilder.from(oldEmbed).setDescription(updatedDescription);
+                await interaction.message.edit({ embeds: [updatedEmbed] }).catch(() => {});
+            }
+
+            return interaction.reply({ content: responseText, ephemeral: true });
         }
 
         if (channel.name && (channel.name.toLowerCase().includes('rôle') || channel.name.toLowerCase().includes('role'))) {
@@ -554,7 +568,7 @@ client.on('interactionCreate', async interaction => {
                 '👗・Femme': ['👔・Homme'],
                 '💔・Célibataire': ['💗・Couple'],
                 '💗・Couple': ['💔・Célibataire'],
-                '🚬・Majeur': ['🍭・Mineur'],
+                '🚬・Majeur': ['🚬・Majeur'],
                 '🍭・Mineur': ['🚬・Majeur']
             };
 
@@ -580,7 +594,6 @@ client.on('interactionCreate', async interaction => {
     if (!interaction.isCommand()) return;
     const { commandName, options } = interaction;
 
-    // Commandes Admin requises
     const adminCommands = ['ban', 'unban', 'kick', 'giveaway', 'actu', 'renew'];
     if (adminCommands.includes(commandName) && !member.permissions.has(PermissionsBitField.Flags.Administrator)) {
         return interaction.reply({ content: '❌ Seuls les administrateurs peuvent utiliser cette commande.', ephemeral: true });
@@ -720,7 +733,7 @@ client.on('interactionCreate', async interaction => {
 
             const giveawayEmbed = new EmbedBuilder()
                 .setTitle('🎉 **GIVEAWAY** 🎉')
-                .setDescription(`🎁 **À gagner :** **${prize}**\n👑 **Gagnant(s) :** ${winnersCount}\n⏳ **Fin dans :** ${durationMinutes} minute(s)\n\nClique sur le bouton ci-dessous pour participer ! 🍀`)
+                .setDescription(`🎁 **À gagner :** **${prize}**\n👑 **Gagnant(s) :** ${winnersCount}\n👥 **Participants :** 0\n⏳ **Fin dans :** ${durationMinutes} minute(s)\n\nClique sur le bouton ci-dessous pour participer ! 🍀`)
                 .setImage(IMAGE_URL)
                 .setColor('#FF73FA');
 
@@ -858,9 +871,32 @@ client.on('interactionCreate', async interaction => {
             return interaction.reply({ embeds: [rankEmbed] });
         }
 
+        // COMMANDE /INVITE (RÉPARÉE)
+        if (commandName === 'invite') {
+            await interaction.deferReply({ ephemeral: false });
+            const targetUser = options.getUser('membre') || member.user;
+
+            try {
+                const guildInvites = await guild.invites.fetch();
+                const userInvites = guildInvites.filter(inv => inv.inviter && inv.inviter.id === targetUser.id);
+                const totalUses = userInvites.reduce((acc, inv) => acc + (inv.uses || 0), 0);
+
+                const inviteEmbed = new EmbedBuilder()
+                    .setTitle(`✉️ Invitations de ${targetUser.username}`)
+                    .setDescription(`**${targetUser}** a invité **${totalUses}** membre(s) sur le serveur !`)
+                    .setImage(IMAGE_URL)
+                    .setColor('#5865F2');
+
+                return interaction.editReply({ embeds: [inviteEmbed] });
+            } catch (err) {
+                console.error('❌ Erreur récupération invitations :', err);
+                return interaction.editReply({ content: '❌ Impossible de récupérer les invitations.' });
+            }
+        }
+
         // COMMANDE /DOX
         if (commandName === 'dox') {
-            await interaction.deferReply({ ephemeral: false }); // Visible par tout le monde
+            await interaction.deferReply({ ephemeral: false });
             const targetUser = options.getUser('membre') || member.user;
 
             await interaction.editReply({ 
@@ -893,7 +929,6 @@ client.on('interactionCreate', async interaction => {
 // =====================
 // KEEP-ALIVE & LOGIN
 // =====================
-const express = require('express');
 const app = express();
 app.get('/', (req, res) => res.send('Bot en ligne !'));
 app.listen(3000, () => console.log('🌐 Serveur HTTP actif sur port 3000'));
